@@ -37,6 +37,8 @@ import PrivacyPolicy from "../../pages/Privacy";
 import ChatBoxTS from "./ChatBoxTS";
 import UserMyAccount from "./UserMyAccount";
 import { useSelectedStudent } from "../../context/SelectedStudentContext";
+import UserCancelBookingPage from "./UserCancelBookingPage";
+import BookingsPage from "./BookingsPage";
 /* ============================= 
    SIDEBAR ITEMS
 ============================= */
@@ -44,7 +46,8 @@ const studentSidebarItems = [
   "Dashboard",
   "Time Table",
   "Chat Box",
-
+  "UserCancelBookingPage",
+  "BookingsPage",
   "Fees Details",
 ];
 
@@ -61,11 +64,16 @@ const trainerStudentSidebarItems = [
   "TrainerDashboard",
   "Time Tables",
   "ChatBox",
-
+  "BookingsPage",
+  "UserCancelBookingPage",
   "Fee Details",
 ];
 
-const otherUserSidebarItems = ["My Account"];
+const otherUserSidebarItems = [
+  "My Account",
+  "UserCancelBookingPage",
+  "BookingsPage",
+];
 const SettingsItems = ["Customer Policy", "Privacy Policy", "Logout"];
 /* ============================= 
    WELCOME SCREEN
@@ -366,6 +374,10 @@ const UserDashboard = () => {
         return <MyOders />;
       case "Booked Demos":
         return <BookedDemo />;
+      case "UserCancelBookingPage":
+        return <UserCancelBookingPage />;
+      case "BookingsPage":
+        return <BookingsPage />;
       case "Payslips":
         return <Payslips />;
       case "Reports":

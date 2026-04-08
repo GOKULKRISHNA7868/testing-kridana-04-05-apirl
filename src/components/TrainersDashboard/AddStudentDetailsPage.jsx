@@ -8,7 +8,7 @@ import {
 } from "firebase/firestore";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 import { useNavigate } from "react-router-dom";
-
+import { runTransaction } from "firebase/firestore";
 import { db, secondaryAuth } from "../../firebase";
 import { useAuth } from "../../context/AuthContext";
 import { User, ChevronDown } from "lucide-react";
@@ -27,11 +27,11 @@ export default function AddTrainerDetailsPage() {
   const [step, setStep] = useState(1);
 
   const timeRef = useRef(null);
-
+  const [createLogin, setCreateLogin] = useState(true);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
   const categoryRef = useRef(null);
   const subCategoryRef = useRef(null);
-
+  const [registerNumber, setRegisterNumber] = useState("");
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
   const [showSubCategoryDropdown, setShowSubCategoryDropdown] = useState(false);
   /* -------------------- REFS -------------------- */
@@ -353,7 +353,28 @@ export default function AddTrainerDetailsPage() {
       setProfilePreview(URL.createObjectURL(file));
     }
   };
+  useEffect(() => {
+    const fetchRegisterNumber = async () => {
+      if (!user?.uid) return;
 
+      const ref = doc(db, "trainers", user.uid);
+      const snap = await getDoc(ref);
+
+      if (snap.exists()) {
+        const config = snap.data().registerConfig;
+
+        if (config) {
+          const nextNumber = config.counter || 1;
+          const prefix = config.prefix || "";
+
+          const formatted = `${prefix}${String(nextNumber).padStart(4, "0")}`;
+          setRegisterNumber(formatted);
+        }
+      }
+    };
+
+    fetchRegisterNumber();
+  }, [user]);
   /* -------------------- FORM DATA -------------------- */
   const [formData, setFormData] = useState({
     firstName: "",
@@ -436,7 +457,18 @@ export default function AddTrainerDetailsPage() {
 
       if (!formData.phone) newErrors.phone = "Phone number is required";
 
-      if (!formData.email) newErrors.email = "Email is required";
+      if (createLogin) {
+        if (!formData.email) {
+          newErrors.email = "Email is required";
+        }
+
+        if (
+          formData.email &&
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)
+        ) {
+          newErrors.email = "Invalid email format";
+        }
+      }
 
       /* FORMAT CHECKS */
 
@@ -605,7 +637,31 @@ export default function AddTrainerDetailsPage() {
   // -------------------- HANDLE SUBMIT --------------------
   const handleSubmit = async () => {
     if (isSaving) return;
+    let finalRegisterNumber = "";
 
+    await runTransaction(db, async (transaction) => {
+      const trainerRef = doc(db, "trainers", user.uid);
+      const trainerSnap = await transaction.get(trainerRef);
+
+      if (!trainerSnap.exists()) {
+        throw new Error("Trainer config not found");
+      }
+
+      const config = trainerSnap.data().registerConfig;
+
+      if (!config) {
+        throw new Error("Register config missing");
+      }
+
+      const currentCounter = config.counter || 1;
+      const prefix = config.prefix || "";
+
+      finalRegisterNumber = `${prefix}${String(currentCounter).padStart(4, "0")}`;
+
+      transaction.update(trainerRef, {
+        "registerConfig.counter": currentCounter + 1,
+      });
+    });
     if (!validateStep()) {
       alert("Please fill all required fields");
       return;
@@ -620,46 +676,50 @@ export default function AddTrainerDetailsPage() {
       setIsSaving(true); // ✅ START LOADING
 
       let studentUid = "";
+      let baseUid = "";
       const emailDocId = formData.email.replace(/\./g, "_");
 
-      try {
-        // 🔹 TRY CREATING NEW USER
-        const cred = await createUserWithEmailAndPassword(
-          secondaryAuth,
-          formData.email,
-          DEFAULT_PASSWORD,
-        );
+      if (createLogin) {
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            secondaryAuth,
+            formData.email,
+            DEFAULT_PASSWORD,
+          );
 
-        studentUid = cred.user.uid;
+          studentUid = cred.user.uid;
+          baseUid = studentUid;
 
-        // 🔹 SAVE EMAIL → UID IN MEMORY
-        await setDoc(doc(db, "memory", emailDocId), {
-          email: formData.email,
-          uid: studentUid,
-          createdAt: serverTimestamp(),
-        });
-      } catch (err) {
-        if (err.code === "auth/email-already-in-use") {
-          // 🔥 EMAIL EXISTS → FETCH BASE UID
-          const snap = await getDoc(doc(db, "memory", emailDocId));
+          await setDoc(doc(db, "memory", emailDocId), {
+            email: formData.email,
+            uid: studentUid,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          if (err.code === "auth/email-already-in-use") {
+            const snap = await getDoc(doc(db, "memory", emailDocId));
 
-          if (!snap.exists()) {
-            alert("Email exists but not found in memory");
+            if (!snap.exists()) {
+              alert("Email exists but not found in memory");
+              setIsSaving(false);
+              return;
+            }
+
+            const existingBaseUid = snap.data().uid;
+
+            setExistingUid(existingBaseUid);
+            setShowRelationPopup(true);
             setIsSaving(false);
             return;
+          } else {
+            throw err;
           }
-
-          const baseUid = snap.data().uid;
-
-          // 🔥 STORE FOR RELATION FLOW
-          setExistingUid(baseUid);
-          setShowRelationPopup(true);
-
-          setIsSaving(false);
-          return;
-        } else {
-          throw err;
         }
+      } else {
+        // 🔥 NO LOGIN FLOW
+        const randomId = Date.now(); // simple unique
+        studentUid = `manual_${randomId}`;
+        baseUid = studentUid;
       }
 
       /* ==============================
@@ -689,6 +749,7 @@ export default function AddTrainerDetailsPage() {
           formData.category !== "Martial Arts" ? formData.skillLevel : "",
         sessions: formData.sessions,
         timings: formData.timings,
+        fee: formData.monthlyFee,
       };
 
       /* ==============================
@@ -696,6 +757,7 @@ export default function AddTrainerDetailsPage() {
     ============================== */
       await setDoc(doc(db, "trainerstudents", studentUid), {
         ...rest,
+        registerNumber: finalRegisterNumber,
         sports: [sportData],
         aadharFilesCount: aadharFiles.length,
         profileImageUrl,
@@ -703,7 +765,7 @@ export default function AddTrainerDetailsPage() {
         studentUid,
         trainerId: user.uid,
         role: "student",
-        baseUid: studentUid,
+        baseUid: baseUid,
         relation: "self",
         createdAt: serverTimestamp(),
       });
@@ -712,9 +774,28 @@ export default function AddTrainerDetailsPage() {
         students: arrayUnion(studentUid),
       });
 
-      alert(
-        `Student created successfully!\n\nLogin Details:\nEmail: ${formData.email}\nPassword: ${DEFAULT_PASSWORD}`,
-      );
+      if (createLogin) {
+        alert(
+          `Student created successfully!\n\nLogin Details:\nEmail: ${formData.email}\nPassword: ${DEFAULT_PASSWORD}`,
+        );
+      } else {
+        alert("Student created successfully!");
+      }
+      const ref = doc(db, "trainers", user.uid);
+      const snap = await getDoc(ref);
+
+      if (snap.exists()) {
+        const config = snap.data().registerConfig;
+        const nextNumber = config.counter || 1;
+        const prefix = config.prefix || "";
+
+        const formatted = `${prefix}${String(nextNumber).padStart(4, "0")}`;
+        setRegisterNumber(formatted);
+      }
+
+      /* ==============================
+ 🔹 GET REGISTER NUMBER (MOVE HERE)
+============================== */
 
       resetForm();
     } catch (err) {
@@ -761,6 +842,7 @@ export default function AddTrainerDetailsPage() {
 
       await setDoc(doc(db, "trainerstudents", newUid), {
         ...rest,
+
         sports: [sportData],
         aadharFilesCount: aadharFiles.length,
         profileImageUrl,
@@ -887,7 +969,12 @@ export default function AddTrainerDetailsPage() {
               onChange={handleProfileUpload}
             />
           </div>
-
+          <div className="text-center mb-4">
+            <h3 className="text-lg font-semibold text-gray-700">
+              Register No:{" "}
+              <span className="text-orange-500">{registerNumber}</span>
+            </h3>
+          </div>
           {/* TITLE */}
           <div className="flex-1 flex flex-col items-center">
             <h2 className="text-3xl font-bold text-orange-500">
@@ -1355,17 +1442,47 @@ export default function AddTrainerDetailsPage() {
                 </span>
               )}
             </div>
-
-            <div className="flex flex-col">
-              <label className="text-sm font-semibold mb-2">E-mail Id*</label>
+            <div className="flex items-center gap-2 mt-2">
               <input
-                type="email"
-                className={inputClass}
-                value={formData.email}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, email: e.target.value }))
-                }
+                type="checkbox"
+                checked={createLogin}
+                onChange={(e) => {
+                  setCreateLogin(e.target.checked);
+
+                  if (!e.target.checked) {
+                    setFormData((prev) => ({
+                      ...prev,
+                      email: "",
+                    }));
+                  }
+                }}
               />
+              <label className="text-sm">Create login for this customer</label>
+            </div>
+            <div className="flex flex-col">
+              {createLogin && (
+                <div className="flex flex-col">
+                  <label className="text-sm font-semibold mb-2">
+                    E-mail Id<span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    className={inputClass}
+                    value={formData.email}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        email: e.target.value,
+                      }))
+                    }
+                  />
+                  {errors.email && (
+                    <span className="text-red-500 text-xs mt-1">
+                      {errors.email}
+                    </span>
+                  )}
+                </div>
+              )}
               {errors.email && (
                 <span className="text-red-500 text-xs mt-1">
                   {errors.email}

@@ -343,7 +343,6 @@ const StudentsAttendancePage = () => {
 
   // Export CSV
   const exportAttendanceRange = async () => {
-    console.log("Download clicked");
     if (!exportFromDate || !exportToDate) {
       alert("Select From and To dates");
       return;
@@ -353,90 +352,66 @@ const StudentsAttendancePage = () => {
     const snap = await getDocs(colRef);
 
     const attendanceMap = {};
+    const uniqueDatesSet = new Set();
 
     snap.forEach((doc) => {
       const data = doc.data();
 
       if (data.date >= exportFromDate && data.date <= exportToDate) {
         const key = `${data.studentId}_${data.date}`;
+
         attendanceMap[key] = {
           status: data.status,
           reason: data.reason || "",
         };
+
+        // ✅ Collect only available dates
+        uniqueDatesSet.add(data.date);
       }
     });
 
-    const attendanceRows = [];
-    const summaryRows = [];
+    // ✅ Convert set → sorted array
+    const uniqueDates = Array.from(uniqueDatesSet).sort();
+
+    const finalRows = [];
 
     filteredStudents.forEach((student) => {
-      let currentDate = new Date(exportFromDate);
-      const endDate = new Date(exportToDate);
+      const row = {
+        Name: `${student.firstName} ${student.lastName}`,
+        Session: student.sessions || "-",
+      };
 
       let present = 0;
       let total = 0;
 
-      while (currentDate <= endDate) {
-        const dateStr = currentDate.toISOString().split("T")[0];
-        const key = `${student.uid}_${dateStr}`;
-
+      uniqueDates.forEach((date) => {
+        const key = `${student.uid}_${date}`;
         const record = attendanceMap[key];
-        const status = record?.status || "Not Marked";
 
-        if (status === "present") present++;
-        if (status !== "Not Marked") total++;
+        if (record) {
+          row[date] = record.status; // ✅ column-wise
 
-        attendanceRows.push({
-          Name: `${student.firstName} ${student.lastName}`,
-          Date: dateStr,
-          Session: student.sessions || "-",
-          Status: status,
-          Reason: record?.reason || "", // ✅ ADD THIS LINE
-        });
-
-        currentDate.setDate(currentDate.getDate() + 1);
-      }
+          if (record.status === "present") present++;
+          if (record.status === "present" || record.status === "absent")
+            total++;
+        }
+      });
 
       const percent = total ? ((present / total) * 100).toFixed(1) : 0;
 
-      summaryRows.push({
-        Name: `${student.firstName} ${student.lastName}`,
-        Present: present,
-        TotalMarkedDays: total,
-        AttendancePercentage: `${percent}%`,
-      });
+      row["Present"] = present;
+      row["Total"] = total;
+      row["%"] = `${percent}%`;
+
+      finalRows.push(row);
     });
 
-    // Create workbook
+    // Create sheet
+    const worksheet = XLSX.utils.json_to_sheet(finalRows);
+
     const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Attendance");
 
-    // Create sheets
-    const attendanceSheet = XLSX.utils.json_to_sheet(attendanceRows);
-    const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
-
-    // 🔹 Apply colors to Status column
-    const range = XLSX.utils.decode_range(attendanceSheet["!ref"]);
-
-    for (let R = 1; R <= range.e.r; ++R) {
-      const cellAddress = XLSX.utils.encode_cell({ r: R, c: 3 }); // Status column
-      const cell = attendanceSheet[cellAddress];
-
-      if (!cell) continue;
-
-      if (cell.v === "present") {
-        cell.s = { fill: { fgColor: { rgb: "C6EFCE" } } }; // green
-      }
-
-      if (cell.v === "absent") {
-        cell.s = { fill: { fgColor: { rgb: "FFC7CE" } } }; // red
-      }
-    }
-
-    // Add sheets
-    XLSX.utils.book_append_sheet(workbook, attendanceSheet, "Attendance");
-    XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
-
-    // Download file
     XLSX.writeFile(
       workbook,
       `attendance_${exportFromDate}_to_${exportToDate}.xlsx`,

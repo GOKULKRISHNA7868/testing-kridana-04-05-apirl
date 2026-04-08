@@ -42,6 +42,9 @@ import PaidRecipet from "./PaidRecipet";
 import ComplaintHistory from "./ComplaintHistory";
 import ResetPassword from "./ResetPassword";
 import KYC from "./KYC";
+import BookingsList from "./BookingsList";
+import AddSportsFacilitiesPage from "./AddSportsFacilitiesPage";
+import RegisterNumber from "./RegisterNumber";
 import {
   FaUsers,
   FaUserTie,
@@ -62,6 +65,7 @@ const sidebarSections = [
     icon: "customers",
     items: [
       "Customers Attendance",
+      "RegisterNumber",
       "Add Customers",
       "Paid Recipets",
       "Fees Details",
@@ -76,7 +80,14 @@ const sidebarSections = [
   {
     title: "Operations",
     icon: "operations",
-    items: ["Time Table", "Add Events", "Chat Box", "Analytics"],
+    items: [
+      "Time Table",
+      "Add Events",
+      "Chat Box",
+      "Analytics",
+      "BookingsList",
+      "AddSportsFacilitiesPage",
+    ],
   },
   {
     title: "Account",
@@ -266,12 +277,18 @@ const InstituteDashboard = () => {
         return <MyAccountLayout />;
       case "Customer & Management Settings":
         return <MyAccountPage setActiveMenu={setActiveMenu} />;
+      case "BookingsList":
+        return <BookingsList />;
+      case "AddSportsFacilitiesPage":
+        return <AddSportsFacilitiesPage />;
       case "Paid Recipets":
         return <PaidRecipet />;
       case "Payment & Subscription":
         return <PaymentsSubscriptionPage />;
       case "Complete KYC":
         return <KYC />;
+      case "RegisterNumber":
+        return <RegisterNumber />;
       case "Complaint History":
         return (
           <ComplaintHistory

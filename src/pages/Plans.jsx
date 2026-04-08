@@ -8,63 +8,62 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { useNavigate } from "react-router-dom";
-
+import { useEffect } from "react";
+import { getAuth, onAuthStateChanged } from "firebase/auth";
 export default function Plans() {
   const navigate = useNavigate();
   const [billing, setBilling] = useState("monthly");
+  const [role, setRole] = useState(null);
+  const [loadingPlan, setLoadingPlan] = useState(null);
 
-  const startFreeTrial = async () => {
-    const user = auth.currentUser;
-    if (!user) return;
+  useEffect(() => {
+    const fetchRole = async () => {
+      const user = auth.currentUser;
+      if (!user) return;
 
-    // 🔍 Detect role securely
-    const trainerSnap = await getDoc(doc(db, "trainers", user.uid));
-    const instituteSnap = await getDoc(doc(db, "institutes", user.uid));
+      const trainerSnap = await getDoc(doc(db, "trainers", user.uid));
+      const instituteSnap = await getDoc(doc(db, "institutes", user.uid));
 
-    let role = null;
-    if (trainerSnap.exists()) role = "trainer";
-    if (instituteSnap.exists()) role = "institute";
+      if (trainerSnap.exists()) setRole("trainer");
+      else if (instituteSnap.exists()) setRole("institute");
+    };
 
-    const planRef = doc(db, "plans", user.uid);
-    const snap = await getDoc(planRef);
+    fetchRole();
+  }, []);
 
-    if (snap.exists() && snap.data().freeTrialUsed) {
-      alert("❌ Free Trial already used");
-      return;
-    }
+  useEffect(() => {
+    const authInstance = getAuth();
 
-    const startDate = Timestamp.now();
-    const endDate = Timestamp.fromDate(
-      new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-    );
+    const unsubscribe = onAuthStateChanged(authInstance, async (user) => {
+      if (!user) return;
 
-    await setDoc(planRef, {
-      role,
-      freeTrialUsed: true,
-      currentPlan: {
-        planType: "FREE",
-        startDate,
-        endDate,
-        status: "active",
-      },
-      history: [
-        {
-          planType: "FREE",
-          startDate,
-          endDate,
-        },
-      ],
-      createdAt: serverTimestamp(),
+      try {
+        const trainerSnap = await getDoc(doc(db, "trainers", user.uid));
+        const instituteSnap = await getDoc(doc(db, "institutes", user.uid));
+
+        if (trainerSnap.exists()) setRole("trainer");
+        else if (instituteSnap.exists()) setRole("institute");
+      } catch (err) {
+        console.error("Error fetching role:", err);
+      }
     });
 
-    alert("✅ Free Trial Activated");
+    return () => unsubscribe();
+  }, []);
+  const loadRazorpay = () => {
+    return new Promise((resolve) => {
+      if (window.Razorpay) {
+        resolve(true);
+        return;
+      }
 
-    // ✅ DIRECT DASHBOARD NAVIGATION (NO BACK)
-    if (role === "trainer") {
-      navigate("/trainers/dashboard", { replace: true });
-    } else if (role === "institute") {
-      navigate("/institutes/dashboard", { replace: true });
-    }
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+
+      document.body.appendChild(script);
+    });
   };
   const startPaidSubscription = async (planType, amount) => {
     const user = auth.currentUser;
@@ -73,50 +72,119 @@ export default function Plans() {
       return;
     }
 
-    const res = await fetch(
-      "https://backendpaymentserver.onrender.com/api/create-order",
-      {
+    try {
+      setLoadingPlan(planType);
+
+      // ✅ LOAD RAZORPAY SDK FIRST
+      const loaded = await loadRazorpay();
+
+      if (!loaded) {
+        alert("Razorpay SDK failed to load");
+        setLoadingPlan(null);
+        return;
+      }
+
+      // ✅ CREATE ORDER
+      const res = await fetch("http://localhost:5000/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount,
-          planType,
-          uid: user.uid,
-          email: user.email,
+          amount: Number(amount) * 100,
         }),
-      },
-    );
+      });
 
-    const data = await res.json();
+      const order = await res.json();
 
-    const CCAVENUE_URL =
-      "https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction";
+      console.log("ORDER:", order);
 
-    const form = document.createElement("form");
-    form.method = "POST";
-    form.action = CCAVENUE_URL;
+      // ❌ Safety check
+      if (!order.id) {
+        alert("Order creation failed");
+        setLoadingPlan(null);
+        return;
+      }
 
-    const encInput = document.createElement("input");
-    encInput.type = "hidden";
-    encInput.name = "encRequest";
-    encInput.value = data.encRequest;
+      // ✅ RAZORPAY OPTIONS
+      const options = {
+        key: "rzp_live_SUjQtjkrUIwaHm", // (use test key for dev)
+        amount: order.amount,
+        currency: "INR",
+        name: "Kridana",
+        description: `${planType} Subscription`,
+        order_id: order.id,
 
-    const accInput = document.createElement("input");
-    accInput.type = "hidden";
-    accInput.name = "access_code";
-    accInput.value = data.access_code;
+        handler: async function (response) {
+          try {
+            const verifyRes = await fetch(
+              "http://localhost:5000/verify-payment",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(response),
+              },
+            );
 
-    form.appendChild(encInput);
-    form.appendChild(accInput);
-    document.body.appendChild(form);
+            const verifyData = await verifyRes.json();
 
-    form.submit();
+            if (verifyData.success) {
+              // ✅ REMOVE firestore saving here
+              // ✅ REMOVE alert
+              // ✅ ONLY NAVIGATE
+
+              navigate("/payment-success", {
+                state: {
+                  paymentId: response.razorpay_payment_id,
+                  orderId: response.razorpay_order_id,
+                  signature: response.razorpay_signature,
+                  amount,
+                  planType,
+                },
+              });
+            } else {
+              alert("❌ Payment verification failed");
+            }
+          } catch (err) {
+            console.error(err);
+            alert("Verification error");
+          } finally {
+            setLoadingPlan(null);
+          }
+        },
+
+        prefill: {
+          email: user.email,
+        },
+
+        theme: {
+          color: "#84cc16",
+        },
+      };
+
+      // ✅ OPEN CHECKOUT
+      const rzp = new window.Razorpay(options);
+
+      rzp.open();
+
+      rzp.on("payment.failed", function (response) {
+        console.log("❌ FAILED:", response.error);
+        alert(response.error.description || "Payment Failed");
+        setLoadingPlan(null);
+      });
+    } catch (err) {
+      console.error(err);
+      alert("Payment failed");
+      setLoadingPlan(null);
+    }
   };
   return (
     <div className="min-h-screen bg-white flex flex-col items-center py-16">
       <h1 className="text-3xl font-bold mb-2">Get Started</h1>
       <p className="text-gray-500 mb-6">
         Start for free, pick a plan later. Ready to be part of the future
+      </p>
+
+      <p className="text-lg font-semibold text-lime-500">
+        Limited Offer (First 1000 Businesses Only)
       </p>
 
       {/* Toggle */}
@@ -140,89 +208,115 @@ export default function Plans() {
       </div>
 
       {/* Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-6xl w-full px-6">
+      <div className="flex justify-center w-full px-6">
         {/* FREE */}
-        <div className="bg-gray-900 text-white rounded-xl p-8 relative">
-          <h2 className="text-xl font-bold mb-2">₹ 0/-</h2>
-          <p className="text-lime-400 font-semibold mb-4">FREE (1 Month)</p>
-
-          <ul className="space-y-2 text-sm">
-            <li>✔ Trainer & Institutes</li>
-            <li>✔ Attendance Tracking</li>
-            <li>✔ Fees Payment Tracking</li>
-            <li>✔ Reports Generator</li>
-          </ul>
-
-          <button
-            onClick={startFreeTrial}
-            className="mt-6 w-full bg-lime-400 text-black py-2 rounded font-semibold"
-          >
-            Subscribe
-          </button>
-        </div>
 
         {/* TRAINER */}
-        <div className="bg-gray-900 text-white rounded-xl p-8 relative">
-          <span className="absolute top-3 right-3 bg-lime-400 text-black text-xs px-2 py-1 rounded">
-            20% OFF
-          </span>
+        {role === "trainer" && (
+          <div className="bg-gray-900 text-white rounded-xl p-8 relative flex flex-col justify-between">
+            <span className="absolute top-3 right-3 bg-lime-400 text-black text-xs px-2 py-1 rounded">
+              50% OFF
+            </span>
 
-          <h2 className="text-xl font-bold mb-2">
-            {billing === "monthly" ? "₹ 299/-" : "₹ 4,790 / Year"}
-          </h2>
-          <p className="text-lime-400 font-semibold mb-4">Trainer’s Plan</p>
+            <h2 className="text-xl font-bold mb-2 flex items-center gap-2">
+              <span className="text-white">
+                ₹ {billing === "monthly" ? "199 / Month" : "2,388 / Year"}
+              </span>
 
-          <ul className="space-y-2 text-sm">
-            <li>✔ Attendance Tracking</li>
-            <li>✔ Fees Payment Tracking</li>
-            <li>✔ Reports Generator</li>
-            <li>✔ 01 Free Ad Per Year</li>
-          </ul>
+              <span className="line-through text-gray-400 text-sm">
+                ₹ {billing === "monthly" ? "499/ Month" : "5,988 / Year"}
+              </span>
+            </h2>
+            <p className="text-lime-400 font-semibold mb-4">Trainer’s Plan</p>
 
-          <button
-            onClick={() =>
-              startPaidSubscription(
-                "TRAINER",
-                billing === "monthly" ? "299.00" : "4790.00",
-              )
-            }
-            className="mt-6 w-full bg-lime-400 text-black py-2 rounded font-semibold"
-          >
-            Subscribe
-          </button>
-        </div>
+            <ul className="space-y-2 text-sm">
+              <li>✔ 24×7 Advertising</li>
+              <li>✔ Fee Collection & Alerts</li>
+              <li>✔ Customer Attendance Tracking</li>
+              <li>✔ Performance Tracking</li>
+              <li>✔ Revenue Tracking</li>
+            </ul>
+
+            <button
+              onClick={() =>
+                startPaidSubscription(
+                  "TRAINER",
+                  billing === "monthly" ? "1.00" : "2388.00",
+                )
+              }
+              disabled={loadingPlan === "TRAINER"}
+              className={`mt-6 w-full py-2 rounded font-semibold flex items-center justify-center gap-2 ${
+                loadingPlan === "TRAINER"
+                  ? "bg-gray-400 cursor-not-allowed"
+                  : "bg-lime-400 text-black"
+              }`}
+            >
+              {loadingPlan === "TRAINER" ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin"></div>
+                  Processing...
+                </>
+              ) : (
+                "Subscribe"
+              )}
+            </button>
+          </div>
+        )}
 
         {/* INSTITUTE */}
-        <div className="bg-gray-900 text-white rounded-xl p-8 relative">
-          <span className="absolute top-3 right-3 bg-lime-400 text-black text-xs px-2 py-1 rounded">
-            20% OFF
-          </span>
+        {role === "institute" && (
+          <div className="bg-gray-900 text-white rounded-xl p-8 relative flex flex-col justify-between">
+            <span className="absolute top-3 right-3 bg-lime-400 text-black text-xs px-2 py-1 rounded">
+              50% OFF
+            </span>
 
-          <h2 className="text-xl font-bold mb-2">
-            {billing === "monthly" ? "₹ 999/-" : "₹ 9,590 / Year"}
-          </h2>
-          <p className="text-lime-400 font-semibold mb-4">Institutes Plan</p>
+            <h2 className="text-xl font-bold mb-2 flex items-center gap-2">
+              <span className="text-white">
+                ₹ {billing === "monthly" ? "499" : "5,994 / Year"}
+              </span>
 
-          <ul className="space-y-2 text-sm">
-            <li>✔ Trainers Management Attendance</li>
-            <li>✔ Institute Workforce Attendance</li>
-            <li>✔ Salary Tracking</li>
-            <li>✔ Reports</li>
-            <li>✔ 03 Ads Free Per Year</li>
-          </ul>
+              <span className="line-through text-gray-400 text-sm">
+                ₹ {billing === "monthly" ? "999/-" : "11,988 / Year"}
+              </span>
+            </h2>
+            <p className="text-lime-400 font-semibold mb-4">Institutes Plan</p>
 
-          <button
-            onClick={() =>
-              startPaidSubscription(
-                "INSTITUTE",
-                billing === "monthly" ? "999.00" : "9590.00",
-              )
-            }
-            className="mt-6 w-full bg-lime-400 text-black py-2 rounded font-semibold"
-          >
-            Subscribe
-          </button>
-        </div>
+            <ul className="space-y-2 text-sm">
+              <li>✔ 24×7 Advertising (Enhanced)</li>
+              <li>✔ Fee Collection & Alerts</li>
+              <li>✔ Customer Attendance Tracking</li>
+              <li>✔ Performance Tracking (Advanced)</li>
+              <li>✔ Revenue Tracking (Advanced)</li>
+              <li>✔ Salary Management</li>
+              <li>✔ Staff Attendance</li>
+              <li>✔ Bookings</li>
+            </ul>
+
+            <button
+              onClick={() =>
+                startPaidSubscription(
+                  "INSTITUTE",
+                  billing === "monthly" ? "499.00" : "5994.00",
+                )
+              }
+              disabled={loadingPlan === "INSTITUTE"}
+              className={`mt-6 w-full py-2 rounded font-semibold flex items-center justify-center gap-2 ${
+                loadingPlan === "INSTITUTE"
+                  ? "bg-gray-400 cursor-not-allowed"
+                  : "bg-lime-400 text-black"
+              }`}
+            >
+              {loadingPlan === "INSTITUTE" ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin"></div>
+                  Processing...
+                </>
+              ) : (
+                "Subscribe"
+              )}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

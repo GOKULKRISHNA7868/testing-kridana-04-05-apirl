@@ -266,7 +266,8 @@ const PaymentsSubscriptionPage = () => {
         <div className="border border-orange-400 rounded-xl p-6 flex justify-between items-center">
           <div>
             <h3 className="text-lg font-semibold">Trainer's Plan</h3>
-            <p className="text-orange-600 font-bold mt-2">₹ 499/-</p>
+            <p className="text-orange-600 font-bold mt-2">₹ 199/month</p>
+            <p className="text-orange-600 font-bold mt-2">₹ 2,388/year</p>
           </div>
           <button
             onClick={() => {

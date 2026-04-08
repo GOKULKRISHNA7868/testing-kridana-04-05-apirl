@@ -43,6 +43,7 @@ import TrainerEventsPage from "./Events/EventsPage";
 import Myaccountpage from "./MyAccountPage";
 import TrainerMyAccountLayout from "./MyAccount/MyAccountLayout";
 import ComplaintHistory from "./ComplaintHistory";
+import RegisterNumber from "./RegisterNumber";
 //import Family from "./Family";
 /* =============================
    🔥 NEW ROLE STATE
@@ -126,6 +127,7 @@ const TrainersDashboard = () => {
         { label: "Customers Attendance", value: "Customers Attendance" },
         { label: "Customer Details", value: "Customer Details" },
         //{ label: "Family Details", value: "Family Details" },
+        { label: "RegisterNumber", value: "RegisterNumber" },
         { label: "PaidReceipt", value: "PaidReceipt" },
         { label: "Fees Details", value: "Fees Details" },
         { label: "Performance Reports", value: "Performance Reports" },
@@ -348,6 +350,7 @@ const TrainersDashboard = () => {
     if (item === "Customer & Management Settings")
       return setView("CustomerManagementSettings");
     //if (item === "Family Details") return setView("Family");
+    if (item === "RegisterNumber") return setView("RegisterNumber");
     if (item === "PaidReceipt") return setView("PaidReceipt");
     if (item === "Payment & Subscription")
       return setView("PaymentsSubscriptionPage");
@@ -418,6 +421,7 @@ const TrainersDashboard = () => {
     if (view === "CustomerManagementSettings")
       return <MyAccountPage setActiveMenu={handleMenuClick} />;
     //if (view === "Family") return <Family />;
+    if (view === "RegisterNumber") return <RegisterNumber />;
     if (view === "PaidReceipt") return <PaidRecipet />;
     if (view === "complaintHistory")
       return (
@@ -445,88 +449,7 @@ const TrainersDashboard = () => {
 
     return (
       <>
-        <div className="flex items-center mb-4 w-full">
-          <div className="flex items-center bg-gray-100 border border-gray-300 rounded-full px-5 py-2 w-full max-w-md">
-            <img src="/search-icon.png" alt="search" className="w-4 h-4 mr-2" />
-            <input
-              type="text"
-              placeholder={`Search ${trainerLabel.toLowerCase()} by name...`}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="bg-transparent outline-none text-sm w-full text-[#5D3A09]"
-            />
-          </div>
-          <div className="flex items-center gap-4 ml-auto">
-            {/* 🔔 Notification Bell */}
-            <div className="relative">
-              <button
-                onClick={() => {
-                  const newState = !showNotifications;
-                  setShowNotifications(newState);
-
-                  if (newState) {
-                    markAllSeen();
-                  }
-                }}
-                className="relative flex items-center justify-center mt-1 hover:scale-110 transition"
-              >
-                <img
-                  src="/notification-icon.png"
-                  alt="notifications"
-                  className="w-10 h-10 object-contain"
-                />
-
-                {unreadNotifications.length > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs w-5 h-5 flex items-center justify-center rounded-full">
-                    {unreadNotifications.length}
-                  </span>
-                )}
-              </button>
-
-              {showNotifications && (
-                <div
-                  ref={notificationRef}
-                  className="absolute right-0 mt-4 w-80 bg-white border shadow-lg rounded-lg z-50"
-                >
-                  <div className="p-3 border-b font-semibold text-black">
-                    Support Tickets
-                  </div>
-
-                  <div className="max-h-60 overflow-y-auto p-2">
-                    {notifications.length === 0 ? (
-                      <p className="text-gray-500 text-sm">No notifications</p>
-                    ) : (
-                      notifications.map((item) => (
-                        <div
-                          key={item.id}
-                          onClick={() => {
-                            setSelectedTicket(item.id);
-                            setView("complaintHistory");
-                          }}
-                          className="border-b p-3 text-sm hover:bg-gray-100 cursor-pointer"
-                        >
-                          <p className="font-medium">{item.issue}</p>
-                          <p className="text-gray-500 text-xs">
-                            Ticket: {item.ticketId}
-                          </p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-            {/* Calendar */}
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="border bg-orange-500 text-white rounded-full px-4 py-2 text-sm"
-            />
-
-            {/* Add Button */}
-          </div>
-        </div>
+        <div className="flex items-center mb-4 w-full"></div>
 
         <h1 className="text-3xl font-extrabold text-orange-500 mb-4">
           {trainerLabel}s Data

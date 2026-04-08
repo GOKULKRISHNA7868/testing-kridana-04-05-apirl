@@ -8,7 +8,7 @@ import {
 } from "firebase/firestore";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 import { useNavigate } from "react-router-dom";
-
+import { runTransaction } from "firebase/firestore";
 import { db, secondaryAuth } from "../../firebase";
 import { useAuth } from "../../context/AuthContext";
 import { User, ChevronDown } from "lucide-react";
@@ -25,9 +25,11 @@ export default function AddTrainerDetailsPage() {
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
-
+  const [createLogin, setCreateLogin] = useState(true);
   const timeRef = useRef(null);
-
+  const [registerNumber, setRegisterNumber] = useState("");
+  const [registerCounter, setRegisterCounter] = useState(0);
+  const [registerPrefix, setRegisterPrefix] = useState("");
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
   const categoryRef = useRef(null);
   const subCategoryRef = useRef(null);
@@ -344,7 +346,26 @@ export default function AddTrainerDetailsPage() {
       setProfilePreview(URL.createObjectURL(file));
     }
   };
+  useEffect(() => {
+    const fetchRegisterConfig = async () => {
+      const ref = doc(db, "institutes", user.uid);
+      const snap = await getDoc(ref);
 
+      if (snap.exists()) {
+        const data = snap.data().registerConfig || {};
+
+        const prefix = (data.prefix || "REG").toUpperCase();
+        const counter = data.counter || 1;
+
+        setRegisterPrefix(prefix);
+        setRegisterCounter(counter);
+
+        setRegisterNumber(`${prefix}${String(counter).padStart(4, "0")}`);
+      }
+    };
+
+    if (user?.uid) fetchRegisterConfig();
+  }, [user]);
   /* -------------------- FORM DATA -------------------- */
   const [formData, setFormData] = useState({
     firstName: "",
@@ -459,7 +480,9 @@ export default function AddTrainerDetailsPage() {
 
       if (!formData.phone) newErrors.phone = "Phone number is required";
 
-      if (!formData.email) newErrors.email = "Email is required";
+      if (createLogin && !formData.email) {
+        newErrors.email = "Email is required";
+      }
       if (!formData.branch) newErrors.branch = "Branch number is required";
     }
     /* DOB FUTURE CHECK */
@@ -613,6 +636,7 @@ export default function AddTrainerDetailsPage() {
     skillLevel: formData.category !== "Martial Arts" ? formData.skillLevel : "",
     sessions: formData.sessions,
     timings: formData.timings,
+    fee: formData.monthlyFee,
   };
   const saveStudent = async (customerUid) => {
     const { aadharFiles, ...rest } = formData;
@@ -629,22 +653,66 @@ export default function AddTrainerDetailsPage() {
       aadharUrls = await uploadMultipleToCloudinary(aadharFiles);
     }
 
-    await setDoc(doc(db, "students", customerUid), {
-      ...rest,
-      sports: [sportObject],
-      profileImageUrl,
-      aadharUrls,
-      aadharFilesCount: aadharFiles.length,
-      customerUid,
-      instituteId: user.uid,
-      role: "customer",
-      monthlyFee: Number(formData.monthlyFee),
-      defaultPassword: true,
-      createdAt: serverTimestamp(),
-    });
+    await runTransaction(db, async (transaction) => {
+      const instituteRef = doc(db, "institutes", user.uid);
 
-    await updateDoc(doc(db, "institutes", user.uid), {
-      customers: arrayUnion(customerUid),
+      const instituteSnap = await transaction.get(instituteRef);
+
+      if (!instituteSnap.exists()) {
+        throw new Error("Institute not found");
+      }
+
+      const instituteData = instituteSnap.data();
+      const config = instituteData.registerConfig || {};
+
+      const currentCounter = config.counter || 1;
+      const prefix = (config.prefix || "REG").toUpperCase();
+
+      const newRegisterNumber = `${prefix}${String(currentCounter).padStart(
+        4,
+        "0",
+      )}`;
+
+      const studentRef = doc(db, "students", customerUid);
+
+      const studentSnap = await transaction.get(studentRef);
+      if (studentSnap.exists()) {
+        throw new Error("Student already exists");
+      }
+
+      // ✅ SAVE STUDENT
+      transaction.set(studentRef, {
+        ...rest,
+        sports: [sportObject],
+        profileImageUrl,
+        aadharUrls,
+        aadharFilesCount: aadharFiles.length,
+        customerUid,
+        instituteId: user.uid,
+        role: "customer",
+        monthlyFee: Number(formData.monthlyFee),
+        defaultPassword: true,
+        registernumber: newRegisterNumber, // 🔥 IMPORTANT
+        createdAt: serverTimestamp(),
+      });
+
+      // ✅ UPDATE CUSTOMERS
+      transaction.update(instituteRef, {
+        customers: arrayUnion(customerUid),
+      });
+
+      // ✅ UPDATE COUNTER INSIDE registerConfig
+      transaction.update(instituteRef, {
+        registerConfig: {
+          ...config,
+          counter: currentCounter + 1,
+        },
+      });
+
+      // ✅ UI UPDATE
+      setRegisterNumber(
+        `${prefix}${String(currentCounter + 1).padStart(4, "0")}`,
+      );
     });
 
     alert("Student added successfully!");
@@ -667,50 +735,51 @@ export default function AddTrainerDetailsPage() {
       setIsSaving(true);
 
       let customerUid = "";
-      let isExistingUser = false;
 
-      const emailDocId = formData.email.replace(/\./g, "_");
+      if (createLogin) {
+        // ✅ LOGIN FLOW (same as your current)
+        const emailDocId = formData.email.replace(/\./g, "_");
 
-      try {
-        // 🔹 Try creating new auth user
-        const cred = await createUserWithEmailAndPassword(
-          secondaryAuth,
-          formData.email,
-          DEFAULT_PASSWORD,
-        );
+        try {
+          const cred = await createUserWithEmailAndPassword(
+            secondaryAuth,
+            formData.email,
+            DEFAULT_PASSWORD,
+          );
 
-        customerUid = cred.user.uid;
+          customerUid = cred.user.uid;
 
-        // 🔹 Save in memory (new email)
-        await setDoc(doc(db, "memory", emailDocId), {
-          email: formData.email,
-          uid: customerUid,
-          createdAt: serverTimestamp(),
-        });
-      } catch (err) {
-        if (err.code === "auth/email-already-in-use") {
-          // 🔥 Email exists → fetch UID from memory
-          const snap = await getDoc(doc(db, "memory", emailDocId));
+          await setDoc(doc(db, "memory", emailDocId), {
+            email: formData.email,
+            uid: customerUid,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          if (err.code === "auth/email-already-in-use") {
+            const snap = await getDoc(doc(db, "memory", emailDocId));
 
-          if (!snap.exists()) {
-            alert("Email exists but not found in memory");
+            if (!snap.exists()) {
+              alert("Email exists but not found in memory");
+              setIsSaving(false);
+              return;
+            }
+
+            const baseUid = snap.data().uid;
+
+            setExistingUid(baseUid);
+            setRelationMode("");
+            setNewInstituteName("");
+            setRelationType("");
+            setShowRelationPopup(true);
             setIsSaving(false);
             return;
+          } else {
+            throw err;
           }
-
-          const baseUid = snap.data().uid;
-
-          // 🔥 Ask relation (you already have popup state)
-          setExistingUid(baseUid);
-          setRelationMode(""); // reset mode
-          setNewInstituteName("");
-          setRelationType("");
-          setShowRelationPopup(true);
-          setIsSaving(false);
-          return;
-        } else {
-          throw err;
         }
+      } else {
+        // ✅ NO LOGIN FLOW
+        customerUid = `STU_${Date.now()}`; // simple unique ID
       }
 
       /* ==============================
@@ -732,32 +801,80 @@ export default function AddTrainerDetailsPage() {
       }
 
       /* ==============================
-       🔹 FIREBASE SAVE
+       🔥 REGISTER NUMBER + SAVE (TRANSACTION)
     ============================== */
 
-      await setDoc(doc(db, "students", customerUid), {
-        ...rest,
-        sports: [sportObject],
-        profileImageUrl,
-        aadharUrls,
-        aadharFilesCount: aadharFiles.length,
-        customerUid,
-        instituteId: user.uid,
-        role: "customer",
-        monthlyFee: Number(formData.monthlyFee),
-        defaultPassword: true,
-        createdAt: serverTimestamp(),
+      await runTransaction(db, async (transaction) => {
+        const instituteRef = doc(db, "institutes", user.uid);
+
+        const instituteSnap = await transaction.get(instituteRef);
+
+        if (!instituteSnap.exists()) {
+          throw new Error("Institute not found");
+        }
+
+        const instituteData = instituteSnap.data();
+        const config = instituteData.registerConfig || {};
+
+        const currentCounter = config.counter || 1;
+        const prefix = (config.prefix || "REG").toUpperCase();
+
+        const newRegisterNumber = `${prefix}${String(currentCounter).padStart(4, "0")}`;
+
+        const studentRef = doc(db, "students", customerUid);
+
+        const studentSnap = await transaction.get(studentRef);
+        if (studentSnap.exists()) {
+          throw new Error("Student already exists");
+        }
+
+        // ✅ SAVE STUDENT
+        transaction.set(studentRef, {
+          ...rest,
+          sports: [sportObject],
+          profileImageUrl,
+          aadharUrls,
+          customerUid,
+          instituteId: user.uid,
+          role: "customer",
+
+          loginEnabled: createLogin, // ✅ ADD THIS
+          email: createLogin ? formData.email : "",
+
+          monthlyFee: Number(formData.monthlyFee),
+          defaultPassword: createLogin ? true : false,
+
+          registernumber: newRegisterNumber,
+          createdAt: serverTimestamp(),
+        });
+
+        // ✅ UPDATE CUSTOMERS
+        transaction.update(instituteRef, {
+          customers: arrayUnion(customerUid),
+        });
+
+        // ✅ UPDATE COUNTER
+        transaction.update(instituteRef, {
+          registerConfig: {
+            ...config,
+            counter: currentCounter + 1,
+          },
+        });
+
+        // ✅ UPDATE UI
+        setRegisterNumber(
+          `${prefix}${String(currentCounter + 1).padStart(4, "0")}`,
+        );
       });
 
-      await updateDoc(doc(db, "institutes", user.uid), {
-        customers: arrayUnion(customerUid),
-      });
+      if (createLogin) {
+        alert(`Customer account created!
 
-      alert(`Customer account created successfully!
-
-Login Details
 Email: ${formData.email}
 Password: ${DEFAULT_PASSWORD}`);
+      } else {
+        alert("Student added successfully (No login created)");
+      }
 
       resetForm();
     } catch (err) {
@@ -813,6 +930,7 @@ Password: ${DEFAULT_PASSWORD}`);
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
   /* -------------------- UI -------------------- */
   return (
     <div className="min-h-screen flex justify-center bg-white py-6 px-4 sm:px-6 lg:px-8">
@@ -850,7 +968,12 @@ Password: ${DEFAULT_PASSWORD}`);
               onChange={handleProfileUpload}
             />
           </div>
-
+          <div className="flex flex-col items-center mb-4">
+            <p className="text-sm text-gray-500">Registration Number</p>
+            <h2 className="text-2xl font-bold text-green-600 tracking-widest">
+              {registerNumber}
+            </h2>
+          </div>
           {/* TITLE */}
           <div className="flex-1 flex flex-col items-center">
             <h2 className="text-3xl font-bold text-orange-500">
@@ -876,6 +999,7 @@ Password: ${DEFAULT_PASSWORD}`);
         {step === 1 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-6">
             {/* Row 1 */}
+
             <div className="flex flex-col">
               <label className="text-sm font-semibold mb-2">
                 First Name<span className="text-red-500">*</span>
@@ -1319,23 +1443,44 @@ Password: ${DEFAULT_PASSWORD}`);
                 </span>
               )}
             </div>
-
-            <div className="flex flex-col">
-              <label className="text-sm font-semibold mb-2">E-mail Id*</label>
+            <div className="flex items-center gap-2">
               <input
-                type="email"
-                className={inputClass}
-                value={formData.email}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, email: e.target.value }))
-                }
+                type="checkbox"
+                checked={createLogin}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setCreateLogin(checked);
+
+                  if (!checked) {
+                    setFormData((prev) => ({
+                      ...prev,
+                      email: "",
+                    }));
+                  }
+                }}
               />
-              {errors.email && (
-                <span className="text-red-500 text-xs mt-1">
-                  {errors.email}
-                </span>
-              )}
+              <label>Create Login for this student</label>
             </div>
+            {createLogin && (
+              <div className="flex flex-col">
+                <label className="text-sm font-semibold mb-2">
+                  E-mail Id<span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  className={inputClass}
+                  value={formData.email}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, email: e.target.value }))
+                  }
+                />
+                {errors.email && (
+                  <span className="text-red-500 text-xs mt-1">
+                    {errors.email}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex flex-col">
               <label className="text-sm font-semibold mb-2">
                 Branch Number or Name<span className="text-red-500">*</span>

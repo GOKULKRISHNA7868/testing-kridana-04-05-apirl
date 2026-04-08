@@ -491,7 +491,7 @@ rounded-md px-3 h-[45px] cursor-pointer`}
       {filteredInstitutes.length === 0 ? (
         <div className="text-center mt-12">
           <img
-            src="/trainer.png"
+            src="/institue.png"
             alt="No trainers"
             className="mx-auto w-32 mb-4 opacity-80"
           />
